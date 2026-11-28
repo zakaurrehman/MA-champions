@@ -6,3 +6,6 @@
 
 /** The whole product catalogue as read from the database. */
 export const PRODUCTS_CACHE_TAG = 'products';
+
+/** Approved reviews as read from the database. */
+export const REVIEWS_CACHE_TAG = 'reviews';

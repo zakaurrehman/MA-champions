@@ -4,8 +4,10 @@ import { db } from '@/lib/db';
 import { ensureAuthAttemptsTable } from '@/lib/db-schema';
 import {
   ADMIN_COOKIE,
+  ADMIN_STORE_DOWN_MESSAGE,
   adminConfigured,
   adminCookieOptions,
+  adminPasswordStoreUnavailable,
   checkCredentials,
   createAdminSession,
 } from '@/lib/adminAuth';
@@ -62,6 +64,14 @@ async function recordFailure(key: string): Promise<void> {
 
 export async function POST(request: Request) {
   if (!(await adminConfigured())) {
+    // "Not configured" would be false here: a password exists, it just lives
+    // in a database that cannot be read right now.
+    if (await adminPasswordStoreUnavailable()) {
+      return NextResponse.json(
+        { error: ADMIN_STORE_DOWN_MESSAGE, reason: 'database' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: 'Admin access is not configured on this deployment.' },
       { status: 503 }
@@ -92,6 +102,19 @@ export async function POST(request: Request) {
     // A uniform delay on every failure, so a wrong password cannot be told
     // apart from a wrong username by response time.
     await new Promise((resolve) => setTimeout(resolve, FAILURE_DELAY_MS));
+
+    /*
+     * During a database outage only the hosting password can be checked. A
+     * password set from the panel then fails here even though it is correct,
+     * so "incorrect" would be a false statement — and it sends the operator
+     * off resetting credentials that were never wrong. Say what is happening.
+     */
+    if (await adminPasswordStoreUnavailable()) {
+      return NextResponse.json(
+        { error: ADMIN_STORE_DOWN_MESSAGE, reason: 'database' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ error: 'Incorrect username or password.' }, { status: 401 });
   }
 

@@ -4,6 +4,19 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCart, selectSubtotal } from '@/lib/cart';
 import { formatPrice } from '@/lib/format';
+import { prepareImageForUpload } from '@/lib/prepareImage';
+
+/*
+ * Must match app/api/payments/manual/route.ts. Vercel refuses request bodies
+ * over 4.5 MB before our code runs, so anything bigger can never arrive — the
+ * point of checking here is to say so before the customer presses submit.
+ */
+const MAX_PROOF_BYTES = 4 * 1024 * 1024;
+const ALLOWED_PROOF = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+/** Keeps a phone screenshot at full resolution so the transaction ID stays sharp. */
+const PROOF_MAX_EDGE = 2560;
+
+const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
 
 export interface Wallet {
   label: string;
@@ -41,7 +54,10 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
   const [proof, setProof] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState('');
+  /** WhatsApp link carrying everything they entered, when the order could not be saved. */
+  const [handoff, setHandoff] = useState<string | null>(null);
   const [done, setDone] = useState<{ reference: string } | null>(null);
   const router = useRouter();
 
@@ -74,9 +90,44 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
     }
   };
 
+  /**
+   * Compresses the screenshot as it is chosen, then checks what will actually
+   * be sent. Phone photos of a screen are often 4–8 MB; the same image as a
+   * WebP/JPEG at screen resolution is a few hundred KB.
+   */
+  const choose = async (picked: File | null) => {
+    if (!picked) return;
+    setError('');
+    setPreparing(true);
+    try {
+      const file = picked.type.startsWith('image/')
+        ? await prepareImageForUpload(picked, { maxEdge: PROOF_MAX_EDGE })
+        : picked;
+
+      if (!ALLOWED_PROOF.includes(file.type)) {
+        setError('Attach a JPG, PNG, WebP or PDF screenshot of your payment.');
+        return;
+      }
+      if (file.size > MAX_PROOF_BYTES) {
+        setError(
+          `That file is ${mb(file.size)} MB — the limit is 4 MB. Take a screenshot of the receipt and attach that instead.`
+        );
+        return;
+      }
+
+      if (preview) URL.revokeObjectURL(preview);
+      setProof(file);
+      // Object URLs keep large files out of React state.
+      setPreview(file.type.startsWith('image/') ? URL.createObjectURL(file) : null);
+    } finally {
+      setPreparing(false);
+    }
+  };
+
   const submit = async () => {
     setSending(true);
     setError('');
+    setHandoff(null);
 
     const form = new FormData();
     form.append('method', method);
@@ -104,7 +155,15 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
         reference?: string;
         accessToken?: string;
         error?: string;
+        whatsapp?: string;
       };
+
+      // The host's own size limit answers in plain text, not JSON, so it has
+      // no `error` to show. Say what happened rather than "could not record".
+      if (res.status === 413) {
+        setError('That screenshot is too large to send. Remove it and attach a smaller one (under 4 MB).');
+        return;
+      }
 
       if (res.ok && data.reference) {
         setDone({ reference: data.reference });
@@ -115,6 +174,7 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
         return;
       }
       setError(data.error ?? 'Could not record your payment.');
+      if (data.whatsapp) setHandoff(data.whatsapp);
     } catch {
       setError('Could not reach the server. Please try again.');
     } finally {
@@ -258,14 +318,20 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
             accept="image/jpeg,image/png,image/webp,application/pdf"
             className="sr-only"
             onChange={(e) => {
-              const file = e.target.files?.[0] ?? null;
-              setProof(file);
-              // Object URLs keep large files out of React state.
-              setPreview(file && file.type.startsWith('image/') ? URL.createObjectURL(file) : null);
+              void choose(e.target.files?.[0] ?? null);
+              // Cleared so picking the same file again (after "Remove") still fires.
+              e.target.value = '';
             }}
           />
 
-          {proof ? (
+          {preparing ? (
+            <div
+              role="status"
+              className="rounded-[--radius-plate] border-2 border-dashed border-subtle/30 px-4 py-6 text-center text-sm text-muted"
+            >
+              Preparing your screenshot&hellip;
+            </div>
+          ) : proof ? (
             <div className="flex items-center gap-3 rounded-[--radius-plate] border border-line p-3">
               {preview ? (
                 // eslint-disable-next-line @next/next/no-img-element -- local blob: URL, not a remote asset
@@ -288,6 +354,7 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
               <button
                 type="button"
                 onClick={() => {
+                  if (preview) URL.revokeObjectURL(preview);
                   setProof(null);
                   setPreview(null);
                 }}
@@ -305,7 +372,7 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
                 Attach your payment screenshot
               </span>
               <span className="mt-1 text-2xs text-muted">
-                JPG, PNG or PDF · optional, but it speeds up confirmation
+                JPG, PNG or PDF up to 4 MB · optional, but it speeds up confirmation
               </span>
             </label>
           )}
@@ -331,10 +398,21 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
         </p>
       )}
 
+      {handoff && (
+        <a
+          href={handoff}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-3 block w-full rounded-[--radius-plate] border border-primary px-6 py-3.5 text-center font-display text-sm uppercase tracking-wide text-link transition-colors hover:bg-primary/10"
+        >
+          Send my payment details on WhatsApp
+        </a>
+      )}
+
       <button
         type="button"
         onClick={submit}
-        disabled={sending || txReference.trim().length < 6 || !email.includes('@')}
+        disabled={sending || preparing || txReference.trim().length < 6 || !email.includes('@')}
         className="mt-5 w-full rounded-[--radius-plate] bg-primary px-6 py-3.5 font-display text-sm uppercase tracking-wide text-on-primary transition-colors hover:bg-primary-hover disabled:opacity-40"
       >
         {sending ? 'Submitting…' : 'I have sent the payment'}

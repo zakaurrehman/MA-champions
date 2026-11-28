@@ -7,12 +7,20 @@ import { getAllProducts } from '@/lib/products';
 import { authoritativeLineTotal } from '@/lib/pricing';
 import { getSessionUser } from '@/lib/session';
 import { createOrderAccessToken } from '@/lib/orderAccess';
-import { site } from '@/lib/site';
+import { site, whatsAppHref } from '@/lib/site';
+import type { Product } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const MAX_PROOF_BYTES = 6 * 1024 * 1024;
+/*
+ * 4 MB, not more. Vercel refuses any request body over 4.5 MB before this code
+ * runs, with a plain-text 413 — so the old 6 MB allowance accepted files that
+ * could never arrive, and the customer just saw "Could not record your
+ * payment". The form compresses screenshots in the browser (ManualPayment.tsx)
+ * so a real one is far under this; the margin covers the other form fields.
+ */
+const MAX_PROOF_BYTES = 4 * 1024 * 1024;
 const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 const RATE_WINDOW_HOURS = 1;
 const RATE_MAX = 5;
@@ -38,6 +46,94 @@ function methodEnabled(method: Method): boolean {
   return method === 'crypto'
     ? site.cryptoWallets.length > 0
     : Boolean(site.paypalManual.email);
+}
+
+interface PricedLine {
+  slug: string;
+  name: string;
+  variantId: string | null;
+  variantName: string | null;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+  specLines: string[];
+}
+
+/** Rebuilds the cart from the catalogue, so the amount is ours, not the page's. */
+function priceCart(items: Record<string, unknown>[], products: Product[]) {
+  const lines: PricedLine[] = [];
+  let subtotal = 0;
+  let currency = 'USD';
+
+  for (const line of items.slice(0, 50)) {
+    const product = products.find((p) => p.slug === String(line.slug));
+    if (!product) continue;
+
+    const quantity = Math.min(99, Math.max(1, Math.floor(Number(line.quantity) || 1)));
+    const priced = authoritativeLineTotal(
+      product,
+      line.variantId ? String(line.variantId) : null,
+      quantity
+    );
+    if (!priced) continue;
+
+    subtotal += priced.total;
+    currency = product.currency;
+    lines.push({
+      slug: product.slug,
+      name: product.name,
+      variantId: priced.variant?.id ?? null,
+      variantName: priced.variant?.name ?? null,
+      quantity,
+      unitPrice: priced.unitPrice,
+      total: priced.total,
+      specLines: [],
+    });
+  }
+
+  return { lines, subtotal: Math.round(subtotal * 100) / 100, currency };
+}
+
+/**
+ * The message a customer sends us when their payment could not be saved.
+ *
+ * By this point they have usually ALREADY PAID. "Please message us on
+ * WhatsApp" on its own leaves them retyping everything from memory, and
+ * whatever they forget is what we need to match the payment. This carries it
+ * all, so nothing they entered is lost with the failed request.
+ */
+function handoffMessage(input: {
+  method: Method;
+  reference: string;
+  network: string;
+  name: string;
+  email: string;
+  phone: string;
+  note: string;
+  lines: PricedLine[];
+  subtotal: number;
+  currency: string;
+  proofUrl: string | null;
+}): string {
+  const out = [
+    `Hi, I have paid for an order but the website could not save it.`,
+    ``,
+    `Paid by: ${input.method === 'paypal' ? 'PayPal' : `Crypto (${input.network || 'network not given'})`}`,
+    `Transaction ID: ${input.reference}`,
+  ];
+  if (input.lines.length > 0) {
+    out.push(``, `Order:`);
+    for (const l of input.lines) {
+      out.push(`- ${l.quantity} x ${l.name}${l.variantName ? ` (${l.variantName})` : ''}`);
+    }
+    out.push(`Total: ${input.subtotal} ${input.currency}`);
+  }
+  out.push(``, `Name: ${input.name || '-'}`, `Email: ${input.email}`);
+  if (input.phone) out.push(`Phone: ${input.phone}`);
+  if (input.note) out.push(`Note: ${input.note.slice(0, 300)}`);
+  if (input.proofUrl) out.push(`Screenshot: ${input.proofUrl}`);
+  else out.push(``, `I will attach my payment screenshot here.`);
+  return out.join('\n');
 }
 
 /**
@@ -107,6 +203,11 @@ export async function POST(request: Request) {
   const key = submitterKey(request);
   const user = await getSessionUser();
 
+  // Hoisted so the failure path below can still tell the customer exactly
+  // what to send us.
+  let priced: ReturnType<typeof priceCart> = { lines: [], subtotal: 0, currency: 'USD' };
+  let proofUrl: string | null = null;
+
   try {
     await ensureOrdersTable(sql);
 
@@ -126,36 +227,8 @@ export async function POST(request: Request) {
 
     /* ---- rebuild the cart from the catalogue ---- */
 
-    const products = await getAllProducts();
-    const lines: Record<string, unknown>[] = [];
-    let subtotal = 0;
-    let currency = 'USD';
-
-    for (const line of items.slice(0, 50)) {
-      const product = products.find((p) => p.slug === String(line.slug));
-      if (!product) continue;
-
-      const quantity = Math.min(99, Math.max(1, Math.floor(Number(line.quantity) || 1)));
-      const priced = authoritativeLineTotal(
-        product,
-        line.variantId ? String(line.variantId) : null,
-        quantity
-      );
-      if (!priced) continue;
-
-      subtotal += priced.total;
-      currency = product.currency;
-      lines.push({
-        slug: product.slug,
-        name: product.name,
-        variantId: priced.variant?.id ?? null,
-        variantName: priced.variant?.name ?? null,
-        quantity,
-        unitPrice: priced.unitPrice,
-        total: priced.total,
-        specLines: [],
-      });
-    }
+    priced = priceCart(items, await getAllProducts());
+    const { lines, subtotal, currency } = priced;
 
     if (lines.length === 0) {
       /*
@@ -182,7 +255,6 @@ export async function POST(request: Request) {
 
     /* ---- optional screenshot ---- */
 
-    let proofUrl: string | null = null;
     const file = form.get('proof');
 
     if (file instanceof File && file.size > 0) {
@@ -193,7 +265,10 @@ export async function POST(request: Request) {
         );
       }
       if (file.size > MAX_PROOF_BYTES) {
-        return NextResponse.json({ error: 'That file is over 6MB.' }, { status: 400 });
+        return NextResponse.json(
+          { error: 'That file is over 4 MB. Please attach a screenshot of the receipt instead.' },
+          { status: 400 }
+        );
       }
       if (process.env.BLOB_READ_WRITE_TOKEN) {
         const ext = file.type === 'application/pdf' ? 'pdf' : file.type.split('/')[1] ?? 'jpg';
@@ -223,7 +298,7 @@ export async function POST(request: Request) {
         ${phone || null},
         ${note || null},
         ${JSON.stringify(lines)},
-        ${Math.round(subtotal * 100) / 100},
+        ${subtotal},
         ${currency},
         ${key},
         ${method},
@@ -243,14 +318,39 @@ export async function POST(request: Request) {
       ok: true,
       reference: orderRef,
       accessToken: createOrderAccessToken(orderRef),
-      expected: Math.round(subtotal * 100) / 100,
+      expected: subtotal,
       currency,
     });
   } catch (error) {
     console.error('[payments/manual] failed:', error);
+
+    /*
+     * The usual cause is the database refusing every query (provider quota),
+     * which no retry fixes. If pricing had not run yet, run it now — the
+     * catalogue is cached, so this works even with the database down — so the
+     * WhatsApp message lists the belts and the amount.
+     */
+    if (priced.lines.length === 0) {
+      try {
+        priced = priceCart(items, await getAllProducts());
+      } catch {
+        /* the message still carries the transaction ID and contact details */
+      }
+    }
+
+    const message = 'Your payment details have NOT been saved — our order system is temporarily unavailable. Please send them to us on WhatsApp so nothing is lost. The message is already written for you.';
+    const whatsapp = whatsAppHref(
+      handoffMessage({ method, reference, network, name, email, phone, note, proofUrl, ...priced })
+    );
+
+    const status = /quota|\b402\b|connect|fetch failed|ECONN|timed? ?out/i.test(String(error))
+      ? 503
+      : 500;
     return NextResponse.json(
-      { error: 'Could not record your payment. Please message us on WhatsApp.' },
-      { status: 500 }
+      whatsapp
+        ? { error: message, whatsapp }
+        : { error: 'Your payment details have NOT been saved. Please contact us so nothing is lost.' },
+      { status }
     );
   }
 }

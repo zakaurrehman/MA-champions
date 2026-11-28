@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { isAdmin } from '@/lib/adminAuth';
+import { revalidateReviews } from '@/lib/revalidate';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -50,6 +51,7 @@ export async function POST(request: Request) {
   if (action === 'delete') {
     try {
       await sql`DELETE FROM reviews WHERE id = ${id}`;
+      revalidateReviews();
       return NextResponse.json({ ok: true, id, deleted: true });
     } catch (error) {
       console.error('[api/admin/reviews] delete failed:', error);
@@ -80,6 +82,7 @@ export async function POST(request: Request) {
             updated_at = NOW()
         WHERE id = ${id}
       `;
+      revalidateReviews();
       return NextResponse.json({ ok: true, id, removed: photo });
     } catch (error) {
       console.error('[api/admin/reviews] photo removal failed:', error);
@@ -107,6 +110,9 @@ export async function POST(request: Request) {
       `;
     }
 
+    // Reviews are cached for an hour (lib/reviews.ts); without this an
+    // approval would not appear on the site until that ran out.
+    revalidateReviews();
     return NextResponse.json({ ok: true, id, status });
   } catch (error) {
     console.error('[api/admin/reviews] update failed:', error);

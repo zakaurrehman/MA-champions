@@ -3,7 +3,17 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
-export default function AdminLogin({ configured }: { configured: boolean }) {
+interface Props {
+  configured: boolean;
+  /**
+   * Set while the database is down. A password saved from the panel cannot be
+   * checked then, and saying so up front stops it being mistaken for a
+   * changed or forgotten password.
+   */
+  outageNotice?: string | null;
+}
+
+export default function AdminLogin({ configured, outageNotice = null }: Props) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
@@ -40,6 +50,19 @@ export default function AdminLogin({ configured }: { configured: boolean }) {
     }
   };
 
+  const notice = outageNotice && (
+    <div role="status" className="mb-5 max-w-md rounded-[--radius-plate] border border-primary/60 p-4">
+      <p className="font-body text-2xs font-semibold uppercase tracking-[0.16em] text-link">
+        Sign-in limited
+      </p>
+      <p className="mt-1.5 text-sm leading-relaxed text-ink">{outageNotice}</p>
+    </div>
+  );
+
+  // No credential readable at all AND the database is down: the password
+  // exists, it is just out of reach. "Not configured" would be false.
+  if (!configured && notice) return notice;
+
   if (!configured) {
     return (
       <div className="max-w-md rounded-[--radius-plate] border border-line p-6">
@@ -60,6 +83,8 @@ export default function AdminLogin({ configured }: { configured: boolean }) {
     'mb-2 block font-body text-2xs font-semibold uppercase tracking-[0.2em] text-subtle';
 
   return (
+    <>
+    {notice}
     <form onSubmit={submit} className="max-w-md rounded-[--radius-plate] border border-line p-6">
       <p className="font-display text-2xl text-ink">Staff sign-in</p>
       <p className="mt-1.5 mb-5 text-2xs leading-relaxed text-muted">
@@ -75,6 +100,7 @@ export default function AdminLogin({ configured }: { configured: boolean }) {
           name="username"
           autoComplete="username"
           autoCapitalize="none"
+          autoCorrect="off"
           spellCheck={false}
           value={username}
           onChange={(e) => setUsername(e.target.value)}
@@ -92,6 +118,14 @@ export default function AdminLogin({ configured }: { configured: boolean }) {
             name="password"
             type={show ? 'text' : 'password'}
             autoComplete="current-password"
+            /*
+              Once "Show" switches this to a text field, phone keyboards start
+              capitalising the first letter and autocorrecting — the password
+              typed is then not the password sent. These keep it literal.
+            */
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className={`${field} pr-16`}
@@ -120,5 +154,6 @@ export default function AdminLogin({ configured }: { configured: boolean }) {
         {busy ? 'Checking…' : 'Sign in'}
       </button>
     </form>
+    </>
   );
 }

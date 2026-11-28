@@ -67,12 +67,23 @@ interface AdminCredentials {
   managed: boolean;
 }
 
+interface ResolvedAdmin {
+  creds: AdminCredentials | null;
+  /**
+   * True when the `admin_auth` table could not be read — the database is
+   * blocked or unreachable — so a password set from the panel cannot be
+   * checked, and only the hosting-environment password (if any) is in play.
+   */
+  storeUnavailable: boolean;
+}
+
 /**
  * Resolves the active credentials. Cached per request, so a page that checks
  * `isAdmin()` several times still makes one round trip.
  */
-export const adminCredentials = cache(async (): Promise<AdminCredentials | null> => {
+const resolveAdmin = cache(async (): Promise<ResolvedAdmin> => {
   const sql = db();
+  let storeUnavailable = false;
 
   if (sql) {
     try {
@@ -84,30 +95,63 @@ export const adminCredentials = cache(async (): Promise<AdminCredentials | null>
       const row = rows[0];
       if (row) {
         return {
-          username: row.username,
-          // The hash is high-entropy and never leaves the server, so it makes a
-          // sound signing key — and rotating the password rotates it.
-          signingKey: row.password_hash,
-          verify: (password) => verifyPassword(password, row.password_hash),
-          managed: true,
+          creds: {
+            username: row.username,
+            // The hash is high-entropy and never leaves the server, so it makes
+            // a sound signing key — and rotating the password rotates it.
+            signingKey: row.password_hash,
+            verify: (password) => verifyPassword(password, row.password_hash),
+            managed: true,
+          },
+          storeUnavailable: false,
         };
       }
     } catch {
-      // Fall through to the environment. A database blip must not lock the
-      // operator out of their own panel.
+      /*
+       * Fall through to the environment. A database blip must not lock the
+       * operator out of their own panel.
+       *
+       * But it MUST be recorded. Silently falling back meant a password set
+       * from the panel was answered with "Incorrect username or password"
+       * during an outage — which reads as "your password was changed", when
+       * nothing had changed at all.
+       */
+      storeUnavailable = true;
     }
   }
 
   const password = envPassword();
-  if (!password) return null;
+  if (!password) return { creds: null, storeUnavailable };
 
   return {
-    username: envUsername(),
-    signingKey: password,
-    verify: async (candidate) => safeEqual(candidate, password),
-    managed: false,
+    creds: {
+      username: envUsername(),
+      signingKey: password,
+      verify: async (candidate) => safeEqual(candidate, password),
+      managed: false,
+    },
+    storeUnavailable,
   };
 });
+
+export async function adminCredentials(): Promise<AdminCredentials | null> {
+  return (await resolveAdmin()).creds;
+}
+
+/**
+ * True when the saved admin password cannot be read because the database is
+ * down. Costs nothing extra: it reuses the per-request lookup above.
+ */
+export async function adminPasswordStoreUnavailable(): Promise<boolean> {
+  return (await resolveAdmin()).storeUnavailable;
+}
+
+/**
+ * What the sign-in form says during an outage. Deliberately says nothing about
+ * which other credential still works — this is shown to anyone who opens /admin.
+ */
+export const ADMIN_STORE_DOWN_MESSAGE =
+  'The shop database is unavailable right now, so a password you set in the admin panel cannot be checked. Your login details have not been changed — they will work again as soon as the database is back.';
 
 export async function adminConfigured(): Promise<boolean> {
   return (await adminCredentials()) !== null;

@@ -19,6 +19,7 @@ import { unstable_cache } from 'next/cache';
 import raw from '@/data/products.json';
 import { db } from './db';
 import { PRODUCTS_CACHE_TAG } from './cacheTags';
+import { singleFlight } from './singleFlight';
 import type { Product, ProductVariant, ProductImage, ProductSpecs } from './types';
 
 /** Shape of a `products` row, before mapping onto the domain type. */
@@ -82,6 +83,31 @@ function rowToProduct(row: ProductRow): Product {
 class CatalogueNotSeeded extends Error {}
 
 /**
+ * The query itself, shared between concurrent cache misses (see
+ * lib/singleFlight.ts) so a burst of regenerations downloads the catalogue
+ * once instead of once per page.
+ */
+const queryCatalogue = singleFlight(async (): Promise<ProductRow[]> => {
+  const sql = db();
+  if (!sql) throw new CatalogueNotSeeded('no database configured');
+
+  const rows = (await sql`
+    SELECT slug, name, category, collections, material_tier,
+           price, original_price, sale_price, currency,
+           in_stock, featured, shop_visible, custom_gallery,
+           short_description, description,
+           variant_label, specs, variants, images
+    FROM products
+    ORDER BY sort_order ASC, created_at DESC
+  `) as unknown as ProductRow[];
+
+  // One line per REAL database read. If a build ever logs this more than once,
+  // caching has stopped working and the data-transfer bill is coming back.
+  if (rows.length > 0) console.info(`[products] read ${rows.length} products from the database`);
+  return rows;
+});
+
+/**
  * The catalogue, read from Postgres and cached ACROSS requests.
  *
  * This is the important one. The whole catalogue is roughly 0.4 MB (every image
@@ -104,25 +130,11 @@ class CatalogueNotSeeded extends Error {}
  */
 const readProductsFromDb = unstable_cache(
   async (): Promise<Product[]> => {
-    const sql = db();
-    if (!sql) throw new CatalogueNotSeeded('no database configured');
-
-    const rows = (await sql`
-      SELECT slug, name, category, collections, material_tier,
-             price, original_price, sale_price, currency,
-             in_stock, featured, shop_visible, custom_gallery,
-             short_description, description,
-             variant_label, specs, variants, images
-      FROM products
-      ORDER BY sort_order ASC, created_at DESC
-    `) as unknown as ProductRow[];
+    const rows = await queryCatalogue();
 
     // An empty table means "not seeded yet", not "no products".
     if (rows.length === 0) throw new CatalogueNotSeeded('products table is empty');
 
-    // One line per REAL database read. If a build ever logs this more than once,
-    // caching has stopped working and the data-transfer bill is coming back.
-    console.info(`[products] read ${rows.length} products from the database`);
     return rows.map(rowToProduct);
   },
   ['catalogue-v1'],

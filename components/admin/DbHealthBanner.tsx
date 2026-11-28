@@ -15,7 +15,7 @@ export default function DbHealthBanner({ reason }: { reason: 'quota' | 'unreacha
 
       <p className="mt-2 text-sm leading-relaxed text-ink">
         {reason === 'quota'
-          ? 'The database provider (Neon) has blocked access because this project used up its monthly data transfer allowance.'
+          ? 'The database provider (Neon) has blocked access because this project used up a monthly allowance on its plan (compute time or data transfer — the Usage page in the Neon console shows which).'
           : 'The site cannot reach its database right now.'}{' '}
         <strong>Your products, orders and reviews are safe</strong> — they simply cannot be read or
         saved until access is restored.
@@ -26,7 +26,8 @@ export default function DbHealthBanner({ reason }: { reason: 'quota' | 'unreacha
         <li>A backup copy of the catalogue, which is smaller than your live one.</li>
         <li>
           Orders, payment confirmations, reviews and new accounts <strong>cannot be saved</strong>.
-          Anyone who has paid should be pointed to WhatsApp.
+          Anyone who submits a payment is shown a WhatsApp button with their transaction ID, order
+          and contact details already written in — check WhatsApp for these.
         </li>
       </ul>
 

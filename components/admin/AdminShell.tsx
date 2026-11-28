@@ -1,5 +1,10 @@
 import Link from 'next/link';
-import { adminConfigured, isAdmin } from '@/lib/adminAuth';
+import {
+  ADMIN_STORE_DOWN_MESSAGE,
+  adminConfigured,
+  adminPasswordStoreUnavailable,
+  isAdmin,
+} from '@/lib/adminAuth';
 import { dbHealth } from '@/lib/dbHealth';
 import AdminLogin from './AdminLogin';
 import AdminSignOut from './AdminSignOut';
@@ -37,7 +42,16 @@ export default async function AdminShell({ title, intro, action, children }: Pro
           This area is for M.A Champions Belts staff.
         </p>
         <div className="mt-8">
-          <AdminLogin configured={await adminConfigured()} />
+          {/*
+            The outage notice reuses the credential lookup isAdmin() already
+            made for this request, so the public form costs no extra query.
+          */}
+          <AdminLogin
+            configured={await adminConfigured()}
+            outageNotice={
+              (await adminPasswordStoreUnavailable()) ? ADMIN_STORE_DOWN_MESSAGE : null
+            }
+          />
         </div>
       </div>
     );

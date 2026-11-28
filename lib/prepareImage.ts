@@ -40,12 +40,44 @@ async function loadBitmap(file: File): Promise<ImageBitmap | HTMLImageElement> {
   }
 }
 
+const encode = (canvas: HTMLCanvasElement, type: string): Promise<Blob | null> =>
+  new Promise((resolve) => canvas.toBlob(resolve, type, QUALITY));
+
 /**
- * Returns a web-ready WebP, or the original file when shrinking it would not
- * help. Never throws — a failure here must not block the upload, because a
- * large photo on the site beats no photo on the site.
+ * JPEG has no transparency, so a transparent pixel would encode as black.
+ * Flatten onto white first. Only used on the fallback path below.
  */
-export async function prepareImageForUpload(file: File): Promise<File> {
+function flattenOnWhite(source: HTMLCanvasElement): HTMLCanvasElement {
+  const flat = document.createElement('canvas');
+  flat.width = source.width;
+  flat.height = source.height;
+  const ctx = flat.getContext('2d');
+  if (!ctx) return source;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, flat.width, flat.height);
+  ctx.drawImage(source, 0, 0);
+  return flat;
+}
+
+interface PrepareOptions {
+  /**
+   * Longest edge in pixels. Defaults to 1600, the widest a belt photo is ever
+   * shown. Payment screenshots pass more, because a transaction ID has to stay
+   * legible to whoever checks it.
+   */
+  maxEdge?: number;
+}
+
+/**
+ * Returns a web-ready WebP (JPEG where the browser cannot encode WebP), or the
+ * original file when shrinking it would not help. Never throws — a failure
+ * here must not block the upload, because a large photo on the site beats no
+ * photo on the site.
+ */
+export async function prepareImageForUpload(
+  file: File,
+  { maxEdge = MAX_EDGE }: PrepareOptions = {}
+): Promise<File> {
   // SVG has no pixels to resample, and animated GIF would lose its frames.
   if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') return file;
   if (file.size < SKIP_UNDER_BYTES) return file;
@@ -56,7 +88,7 @@ export async function prepareImageForUpload(file: File): Promise<File> {
     const height = 'naturalHeight' in source ? source.naturalHeight : source.height;
     if (!width || !height) return file;
 
-    const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
+    const scale = Math.min(1, maxEdge / Math.max(width, height));
     const targetW = Math.round(width * scale);
     const targetH = Math.round(height * scale);
 
@@ -71,16 +103,26 @@ export async function prepareImageForUpload(file: File): Promise<File> {
 
     if ('close' in source) source.close();
 
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/webp', QUALITY)
-    );
+    let blob = await encode(canvas, 'image/webp');
+
+    /*
+     * Safari before 17 cannot encode WebP. It does not fail — it quietly hands
+     * back a PNG, which for a photo or screenshot is usually LARGER than the
+     * original, so nothing got smaller on older iPhones. JPEG encodes
+     * everywhere.
+     */
+    if (!blob || blob.type !== 'image/webp') {
+      blob = await encode(flattenOnWhite(canvas), 'image/jpeg');
+    }
 
     // Some encoders make small or already-compressed images larger. Keep
     // whichever is actually smaller rather than assuming we improved it.
     if (!blob || blob.size >= file.size) return file;
 
-    const name = file.name.replace(/\.[^.]+$/, '') + '.webp';
-    return new File([blob], name, { type: 'image/webp' });
+    // Named and typed from what was actually produced, never assumed.
+    const ext = blob.type === 'image/jpeg' ? '.jpg' : '.webp';
+    const name = file.name.replace(/\.[^.]+$/, '') + ext;
+    return new File([blob], name, { type: blob.type || 'image/webp' });
   } catch {
     return file;
   }
