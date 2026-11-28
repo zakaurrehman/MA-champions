@@ -1,5 +1,6 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import { whatsAppHref } from '@/lib/site';
 import { WhatsAppIcon } from '@/components/ui/Icons';
 
@@ -13,8 +14,11 @@ import { WhatsAppIcon } from '@/components/ui/Icons';
  * Positioned bottom-LEFT so it never covers the toast stack or a cart CTA.
  */
 export default function WhatsAppFloat() {
+  const pathname = usePathname();
   const href = whatsAppHref('Hi, I have a question about a championship belt.');
-  if (!href) return null;
+  // A customer contact button has no job in the admin panel, and on a phone it
+  // sat on top of the support inbox's messages.
+  if (!href || pathname?.startsWith('/admin')) return null;
 
   return (
     <a

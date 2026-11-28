@@ -6,6 +6,7 @@ import { ensureOrdersTable } from '@/lib/db-schema';
 import { getAllProducts } from '@/lib/products';
 import { authoritativeLineTotal } from '@/lib/pricing';
 import { createOrderAccessToken } from '@/lib/orderAccess';
+import { linkPlacedOrderToSupport } from '@/lib/support/orders';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -151,6 +152,8 @@ export async function POST(request: Request) {
           }
         )
       `;
+      // If they were already talking to support, the order appears in that chat.
+      await linkPlacedOrderToSupport(reference);
     } catch (error) {
       // The money has moved. Never fail the customer's checkout because our
       // bookkeeping failed — log loudly and let them see success.

@@ -353,3 +353,98 @@
     bottom: calc(5.5rem + env(safe-area-inset-bottom));
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Support chat                                                         */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The chat launcher (bottom-right) shares its corner with the toast stack.
+ * Toasts move up above it, and both move up again above the phone buy bar.
+ * body[data-support-launcher] is set by the launcher and the admin notifier.
+ */
+body[data-support-launcher] .toast-stack {
+  bottom: 5.5rem;
+}
+@media (width < 64rem) {
+  body[data-buy-bar] .support-launcher {
+    bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
+  body[data-buy-bar][data-support-launcher] .toast-stack {
+    bottom: calc(10rem + env(safe-area-inset-bottom));
+  }
+}
+
+.support-panel {
+  transform-origin: bottom right;
+  animation: support-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.support-panel[data-closing] {
+  animation: support-out 160ms ease-in forwards;
+}
+.support-peek {
+  transform-origin: bottom right;
+  animation: support-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes support-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes support-out {
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
+/* Three-dot typing indicator. */
+.support-typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-subtle);
+  animation: support-dot 1.2s infinite ease-in-out;
+}
+.support-typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.support-typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes support-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* An unread inbox row carries a thin accent on its leading edge. */
+.support-row-unread {
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.support-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .support-panel,
+  .support-panel[data-closing],
+  .support-peek,
+  .support-typing span {
+    animation: none;
+  }
+}

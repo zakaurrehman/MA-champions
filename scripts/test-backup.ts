@@ -104,6 +104,24 @@ await source.query(
   `INSERT INTO customers (google_sub, email, name) VALUES ('g-123','sam@example.com','Sam')`
 );
 
+// Support chat: a conversation and its messages (one with an attachment).
+await source.query(
+  `INSERT INTO support_conversations (public_id, status, customer_name, customer_contact,
+     order_ref, order_verified, topic, submitter_key, unread_admin, last_preview, last_sender)
+   VALUES ('pubid-aaaaaaaaaaaaaaaa','pending','Ada','wrong@example.con','MA-AAAA2',TRUE,
+     'payment','chat-iphash',0,'Thanks, checking now','admin')`
+);
+await source.query(
+  `INSERT INTO support_messages (conversation_id, sender, body, attachment_url, attachment_type,
+     attachment_name, attachment_size, client_id, submitter_key)
+   VALUES (1,'customer','Paid but the order failed', 'https://x.public.blob.vercel-storage.com/support/c/1.webp',
+     'image/webp','receipt.webp',48211,'client-abc-123','chat-iphash')`
+);
+await source.query(
+  `INSERT INTO support_messages (conversation_id, sender, body)
+   VALUES (1,'admin','Thanks, checking now')`
+);
+
 // Things that must NEVER appear in a backup file.
 await source.query(
   `INSERT INTO admin_auth (id, username, password_hash) VALUES (1,'admin','ADMIN:HASH')`
@@ -124,7 +142,18 @@ const fileText = serialiseBackup(exported);
 const backup = JSON.parse(fileText) as BackupFile;
 
 await test('every table is exported with the right row count', async () => {
-  assert.deepEqual(backup.meta.counts, { products: 2, orders: 2, reviews: 2, customers: 2 });
+  assert.deepEqual(backup.meta.counts, {
+    products: 2,
+    orders: 2,
+    reviews: 2,
+    customers: 2,
+    support_conversations: 1,
+    support_messages: 2,
+  });
+});
+
+await test('support chat spam-limit hashes are left out of the file', async () => {
+  assert.equal(fileText.includes('chat-iphash'), false);
 });
 
 await test('a customer password hash never appears in the file', async () => {
@@ -143,7 +172,11 @@ await test('the admin password, reset tokens and rate-limit keys are not in the 
 });
 
 await test('the file records what it deliberately left out', async () => {
-  assert.deepEqual(backup.meta.excludedColumns, { customers: ['password_hash'] });
+  assert.deepEqual(backup.meta.excludedColumns, {
+    customers: ['password_hash'],
+    support_conversations: ['submitter_key'],
+    support_messages: ['submitter_key'],
+  });
 });
 
 await test('a source missing a table still backs up the rest', async () => {
@@ -167,7 +200,21 @@ await test('every row is added', async () => {
     orders: { inserted: 2, skipped: 0 },
     reviews: { inserted: 2, skipped: 0 },
     customers: { inserted: 2, skipped: 0 },
+    support_conversations: { inserted: 1, skipped: 0 },
+    support_messages: { inserted: 2, skipped: 0 },
   });
+});
+
+await test('support conversations and messages come back, in the right thread', async () => {
+  const strip = (r: Record<string, unknown>) => ({ ...r, submitter_key: null });
+  assert.deepStrictEqual(
+    await rows(target, 'support_conversations'),
+    (await rows(source, 'support_conversations')).map(strip)
+  );
+  assert.deepStrictEqual(
+    await rows(target, 'support_messages'),
+    (await rows(source, 'support_messages')).map(strip)
+  );
 });
 
 await test('products come back identical: arrays, JSON, prices, timestamps', async () => {

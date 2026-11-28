@@ -333,6 +333,92 @@ export async function ensurePasswordResetsTable(sql: SqlTag) {
   `;
 }
 
+/**
+ * Customer support chat.
+ *
+ * A conversation is reachable WITHOUT an email or phone number on purpose: the
+ * customers who need it most are the ones who mistyped theirs at checkout. A
+ * guest proves ownership with a signed cookie naming `public_id` (see
+ * lib/support/identity.ts); a signed-in customer is also linked by account so
+ * they can pick the thread up on another device.
+ *
+ * `order_ref` is only ever shown to the CUSTOMER when `order_verified` is true
+ * (they proved ownership with an order access token, or the order is on their
+ * account). A typed-in reference is context for the admin and nothing more.
+ *
+ * Read receipts are positional: everything up to `admin_read_id` has been seen
+ * by support, everything up to `customer_read_id` by the customer. Cheaper than
+ * a read flag per message, and exact for a two-party thread.
+ */
+export async function ensureSupportTables(sql: SqlTag) {
+  await sql`
+    CREATE TABLE IF NOT EXISTS support_conversations (
+      id                BIGSERIAL PRIMARY KEY,
+      public_id         TEXT        NOT NULL UNIQUE,
+      status            TEXT        NOT NULL DEFAULT 'open'
+                        CHECK (status IN ('open', 'pending', 'resolved')),
+      customer_name     TEXT        NOT NULL,
+      customer_contact  TEXT,
+      customer_sub      TEXT,
+      customer_email    TEXT,
+      order_ref         TEXT,
+      order_verified    BOOLEAN     NOT NULL DEFAULT FALSE,
+      topic             TEXT,
+      submitter_key     TEXT,
+      unread_admin      INT         NOT NULL DEFAULT 0,
+      unread_customer   INT         NOT NULL DEFAULT 0,
+      admin_read_id     BIGINT      NOT NULL DEFAULT 0,
+      customer_read_id  BIGINT      NOT NULL DEFAULT 0,
+      last_message_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_preview      TEXT,
+      last_sender       TEXT,
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS support_conv_inbox_idx
+    ON support_conversations (last_message_at DESC)
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS support_conv_sub_idx
+    ON support_conversations (customer_sub, last_message_at DESC)
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS support_messages (
+      id               BIGSERIAL PRIMARY KEY,
+      conversation_id  BIGINT      NOT NULL
+                       REFERENCES support_conversations (id) ON DELETE CASCADE,
+      sender           TEXT        NOT NULL CHECK (sender IN ('customer', 'admin', 'system')),
+      body             TEXT        NOT NULL DEFAULT '',
+      attachment_url   TEXT,
+      attachment_type  TEXT,
+      attachment_name  TEXT,
+      attachment_size  INT,
+      -- Set by the sending browser. A retried send after a dropped connection
+      -- carries the same id, and the unique index below turns it into a no-op
+      -- instead of a duplicate message.
+      client_id        TEXT,
+      submitter_key    TEXT,
+      created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS support_msg_conv_idx ON support_messages (conversation_id, id)
+  `;
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS support_msg_client_idx
+    ON support_messages (conversation_id, client_id)
+    WHERE client_id IS NOT NULL
+  `;
+  // Spam limits count recent messages per submitter.
+  await sql`
+    CREATE INDEX IF NOT EXISTS support_msg_submitter_idx
+    ON support_messages (submitter_key, created_at DESC)
+  `;
+}
+
 export async function ensureAllTables(sql: SqlTag) {
   await ensureReviewsTable(sql);
   await ensureProductsTable(sql);
@@ -340,5 +426,6 @@ export async function ensureAllTables(sql: SqlTag) {
   await ensureCustomersTable(sql);
   await ensureAdminAuthTable(sql);
   await ensurePasswordResetsTable(sql);
+  await ensureSupportTables(sql);
 }
 

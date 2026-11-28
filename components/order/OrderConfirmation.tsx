@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { openSupport, rememberOrder } from '@/lib/support/client';
 import OrderDetail, { type OrderView } from './OrderDetail';
 
 interface Props {
@@ -28,6 +29,12 @@ export default function OrderConfirmation({ reference, token }: Props) {
   const [state, setState] = useState<State>('loading');
   const [order, setOrder] = useState<OrderView | null>(null);
   const [error, setError] = useState('');
+
+  // Kept in this browser so the support chat can offer this order later and
+  // prove it is theirs — even if the email or phone they typed was wrong.
+  useEffect(() => {
+    if (token) rememberOrder(reference, token);
+  }, [reference, token]);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,6 +137,19 @@ export default function OrderConfirmation({ reference, token }: Props) {
         >
           Create an account to save it
         </Link>
+      </div>
+
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-[--radius-plate] border border-line p-4">
+        <p className="text-sm leading-relaxed text-muted">
+          Something wrong — a payment, your contact details, the screenshot? Talk to us directly.
+        </p>
+        <button
+          type="button"
+          onClick={() => openSupport({ topic: 'existing', orderRef: reference, orderToken: token })}
+          className="rounded-[--radius-plate] border border-primary px-5 py-2.5 font-display text-sm uppercase tracking-wide text-link hover:bg-primary/10"
+        >
+          Chat about this order
+        </button>
       </div>
     </div>
   );

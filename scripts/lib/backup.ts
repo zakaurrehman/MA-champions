@@ -38,6 +38,13 @@ export const TABLES: TableSpec[] = [
   { name: 'orders', exclude: [] },
   { name: 'reviews', exclude: [] },
   { name: 'customers', exclude: ['password_hash'] },
+  /*
+   * Support chat history. Conversations BEFORE messages: restore inserts in
+   * this order and every message references its conversation. submitter_key is
+   * a hashed IP kept only for spam limits, so it is not worth carrying around.
+   */
+  { name: 'support_conversations', exclude: ['submitter_key'] },
+  { name: 'support_messages', exclude: ['submitter_key'] },
 ];
 
 export interface BackupFile {

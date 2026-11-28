@@ -9,10 +9,12 @@ import { dbHealth } from '@/lib/dbHealth';
 import AdminLogin from './AdminLogin';
 import AdminSignOut from './AdminSignOut';
 import DbHealthBanner from './DbHealthBanner';
+import SupportNotifier from './support/SupportNotifier';
 
 const NAV = [
   { href: '/admin', label: 'Dashboard' },
   { href: '/admin/orders', label: 'Orders' },
+  { href: '/admin/support', label: 'Support' },
   { href: '/admin/products', label: 'Products' },
   { href: '/admin/reviews', label: 'Reviews' },
   { href: '/admin/settings', label: 'Settings' },
@@ -92,6 +94,9 @@ export default async function AdminShell({ title, intro, action, children }: Pro
       </div>
 
       <div className="mt-8">{children}</div>
+
+      {/* New customer messages, announced on every admin page. */}
+      <SupportNotifier />
     </div>
   );
 }

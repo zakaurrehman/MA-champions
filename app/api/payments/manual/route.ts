@@ -8,6 +8,7 @@ import { authoritativeLineTotal } from '@/lib/pricing';
 import { getSessionUser } from '@/lib/session';
 import { createOrderAccessToken } from '@/lib/orderAccess';
 import { site, whatsAppHref } from '@/lib/site';
+import { linkPlacedOrderToSupport } from '@/lib/support/orders';
 import type { Product } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -308,6 +309,10 @@ export async function POST(request: Request) {
         FALSE
       )
     `;
+
+    // If they were already talking to support (say, about this very payment),
+    // the new order number appears in that chat. Never throws.
+    await linkPlacedOrderToSupport(orderRef);
 
     /*
      * The token is what lets the confirmation page show the full order without

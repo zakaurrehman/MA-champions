@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCart, selectSubtotal } from '@/lib/cart';
 import { formatPrice } from '@/lib/format';
 import { prepareImageForUpload } from '@/lib/prepareImage';
+import { openSupport } from '@/lib/support/client';
 
 /*
  * Must match app/api/payments/manual/route.ts. Vercel refuses request bodies
@@ -398,6 +399,27 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
         </p>
       )}
 
+      {/*
+        Not shown alongside the WhatsApp handoff: that only appears when the
+        database is down, and the chat needs the database too.
+      */}
+      {error && !handoff && (
+        <button
+          type="button"
+          onClick={() =>
+            openSupport({
+              topic: 'payment',
+              draft: `I was paying by ${isPayPal ? 'PayPal' : `crypto (${wallet?.network ?? 'network not chosen'})`}${
+                txReference.trim() ? `, transaction ID ${txReference.trim()},` : ''
+              } and the website said: "${error}"`,
+            })
+          }
+          className="mt-3 block w-full rounded-[--radius-plate] border border-primary px-6 py-3 text-center font-display text-sm uppercase tracking-wide text-link transition-colors hover:bg-primary/10"
+        >
+          Chat with support about this
+        </button>
+      )}
+
       {handoff && (
         <a
           href={handoff}
@@ -419,7 +441,14 @@ export default function ManualPayment({ method, wallets = [], paypalEmail }: Pro
       </button>
 
       <p className="mt-3 text-2xs leading-relaxed text-muted">
-        We check every payment before starting your belt. You will get an email once it clears.
+        We check every payment before starting your belt. You will get an email once it clears.{' '}
+        <button
+          type="button"
+          onClick={() => openSupport({ topic: 'payment' })}
+          className="font-semibold text-link underline-offset-2 hover:underline"
+        >
+          Problem paying? Chat with us
+        </button>
       </p>
     </div>
   );

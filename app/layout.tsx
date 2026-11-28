@@ -9,6 +9,8 @@ import CartDrawer from '@/components/cart/CartDrawer';
 import Toaster from '@/components/ui/Toaster';
 import WhatsAppFloat from '@/components/ui/WhatsAppFloat';
 import ExitIntentModal from '@/components/ui/ExitIntentModal';
+import SupportWidget from '@/components/support/SupportWidget';
+import { supportAvailable } from '@/lib/support/identity';
 import JsonLd from '@/components/seo/JsonLd';
 import { organizationJsonLd, webSiteJsonLd } from '@/lib/seo';
 import './globals.css';
@@ -101,6 +103,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <Toaster />
         <WhatsAppFloat />
         <ExitIntentModal />
+        {/* Support chat. An env check only — no database query on page render.
+            The widget hides itself on /admin, where staff get the inbox. */}
+        <SupportWidget enabled={supportAvailable()} responseTime={site.claims.responseTime} />
       </body>
     </html>
   );

@@ -13,12 +13,13 @@
     "postbuild": "next-sitemap",
     "migrate": "node --conditions=react-server --env-file-if-exists=.env.local --experimental-strip-types --no-warnings scripts/migrate.ts",
     "test:orders": "node --conditions=react-server --experimental-strip-types --no-warnings scripts/test-orders.ts",
-    "test": "npm run test:pricing && npm run test:orders && npm run test:backup",
+    "test": "npm run test:pricing && npm run test:orders && npm run test:backup && npm run test:support",
     "backup": "node --env-file-if-exists=.env.local --experimental-strip-types --no-warnings scripts/backup.ts",
     "restore": "node --conditions=react-server --env-file-if-exists=.env.local --experimental-strip-types --no-warnings scripts/restore.ts",
     "test:backup": "node --conditions=react-server --experimental-strip-types --no-warnings scripts/test-backup.ts",
     "tidy-collections": "node --env-file-if-exists=.env.local --experimental-strip-types --no-warnings scripts/tidy-collections.ts",
-    "tidy-names": "node --env-file-if-exists=.env.local --experimental-strip-types --no-warnings scripts/tidy-names.ts"
+    "tidy-names": "node --env-file-if-exists=.env.local --experimental-strip-types --no-warnings scripts/tidy-names.ts",
+    "test:support": "node --experimental-strip-types --no-warnings scripts/test-support.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
@@ -27,6 +28,8 @@
     "gray-matter": "^4.0.3",
     "next": "^15.5.4",
     "next-mdx-remote": "^6.0.0",
+    "pusher": "^5.3.4",
+    "pusher-js": "^8.6.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "remark-gfm": "^4.0.1",
